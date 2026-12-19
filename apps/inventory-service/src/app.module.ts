@@ -7,9 +7,9 @@ import { Event, Seat, Booking, OutboxEvent } from '@app/common';
     TypeOrmModule.forRoot({
       type: 'postgres',
       host: 'localhost',
-      port: 5432,
+      port: 5435,
       username: 'admin',
-      password: 'password123',
+      password: 'secretpassword',
       database: 'ticket_engine',
       entities: [Event, Seat, Booking, OutboxEvent],
       synchronize: true,
