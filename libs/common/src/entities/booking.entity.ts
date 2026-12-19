@@ -6,8 +6,8 @@ import {
   Index,
   JoinColumn,
   ManyToOne,
-  Relation,
 } from 'typeorm';
+import type { Relation } from 'typeorm';
 import { Event } from './event.entity.js';
 import { Seat } from './seat.entity.js';
 
