@@ -4,8 +4,8 @@ import {
   Column,
   CreateDateColumn,
   OneToMany,
-  Relation,
 } from 'typeorm';
+import type { Relation } from 'typeorm';
 import { Booking } from './booking.entity.js';
 import { Seat } from './seat.entity.js';
 
