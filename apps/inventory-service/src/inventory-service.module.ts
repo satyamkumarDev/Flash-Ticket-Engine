@@ -1,14 +1,17 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Event, Seat, Booking, OutboxEvent } from '@app/common';
-// Keep whatever controller/service imports are already at the top of your file
-
+import { InventoryServiceController } from './inventory-service.controller.js';
+import { InventoryServiceService } from './inventory-service.service.js';
+import { RedisProvider } from './redis.provider.js';
+import { ScheduleModule } from '@nestjs/schedule';
 @Module({
   imports: [
+    ScheduleModule.forRoot(),
     TypeOrmModule.forRoot({
       type: 'postgres',
       host: 'localhost',
-      port: 5432,
+      port: 5435,
       username: 'admin',
       password: 'secretpassword',
       database: 'ticket_engine',
@@ -18,6 +21,7 @@ import { Event, Seat, Booking, OutboxEvent } from '@app/common';
     }),
     TypeOrmModule.forFeature([Event, Seat, Booking, OutboxEvent]),
   ],
-  // Keep your existing controllers: [...] and providers: [...] lines untouched
+  controllers: [InventoryServiceController],
+  providers: [InventoryServiceService, RedisProvider],
 })
 export class InventoryServiceModule {}
