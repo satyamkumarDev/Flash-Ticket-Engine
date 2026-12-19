@@ -6,8 +6,8 @@ import {
   JoinColumn,
   Index,
   VersionColumn,
-  Relation,
 } from 'typeorm';
+import type { Relation } from 'typeorm';
 import { Event } from './event.entity.js';
 
 export enum SeatStatus {
