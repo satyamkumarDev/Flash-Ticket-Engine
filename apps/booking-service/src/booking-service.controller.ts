@@ -1,12 +1,13 @@
-import { Controller, Get } from '@nestjs/common';
+import { Body, Controller, Post } from '@nestjs/common';
 import { BookingServiceService } from './booking-service.service.js';
+import { ConfirmBookingDto } from './dto/confirm-booking.dto.js';
 
-@Controller()
+@Controller('bookings')
 export class BookingServiceController {
-  constructor(private readonly bookingServiceService: BookingServiceService) {}
+  constructor(private readonly bookingService: BookingServiceService) {}
 
-  @Get()
-  getHello(): string {
-    return this.bookingServiceService.getHello();
+  @Post('confirm')
+  confirmBooking(@Body() dto: ConfirmBookingDto) {
+    return this.bookingService.confirmBooking(dto);
   }
 }
