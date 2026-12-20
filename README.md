@@ -1,126 +1,358 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Flash Ticket Engine
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+<div align="center">
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+**A distributed, high-concurrency event ticketing and seat-reservation system**
 
-## Description
+NestJS · PostgreSQL · Redis · Apache Kafka · TypeORM · React · Docker · k6
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+</div>
 
-## Project setup
+## Overview
 
-```bash
-$ npm install
+Flash Ticket Engine demonstrates how to handle flash-sale traffic where many users compete for the same seats. It combines application-level locks, database transactions, durable outbox events, Kafka consumers, and idempotency controls to prevent double bookings and recover abandoned reservations.
+
+The repository includes:
+
+- A React seat-map demo with JWT registration and login
+- An inventory service for events and seat state
+- A booking service for locks, payments, webhooks, and ticket history
+- A payment worker for Kafka fulfillment and notifications
+- PostgreSQL, Redis, Kafka, and Kafka UI infrastructure
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI[React Seat Map] --> INV[Inventory Service<br/>Port 3000]
+    UI --> BOOK[Booking Service<br/>Port 3001]
+
+    INV --> PG[(PostgreSQL)]
+    INV --> REDIS[(Redis)]
+
+    BOOK --> PG
+    BOOK --> REDIS
+    BOOK -->|Transactional outbox| PG
+    BOOK -->|booking.confirmed| KAFKA[(Apache Kafka)]
+
+    KAFKA --> WORKER[Payment Worker]
+    WORKER --> PG
+    WORKER --> MAIL[Email Preview or SMTP]
 ```
 
-## Compile and run the project
+### Booking sequence
 
-```bash
-# development
-$ npm run start
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as React UI
+    participant Inventory as Inventory Service
+    participant Booking as Booking Service
+    participant PG as PostgreSQL
+    participant Redis as Redis
+    participant Outbox as Outbox Relay
+    participant Kafka as Kafka
+    participant Worker as Payment Worker
 
-# watch mode
-$ npm run start:dev
+    User->>UI: Sign in
+    UI->>Inventory: GET seats for event
+    Inventory-->>UI: Available / locked / booked seats
 
-# production mode
-$ npm run start:prod
+    UI->>Booking: POST /bookings/lock
+    Booking->>Redis: Set short-lived lock key
+    Booking->>PG: Pessimistic seat lock in transaction
+    PG-->>Booking: Pending booking
+    Booking-->>UI: bookingId + lock expiry
+
+    UI->>Booking: POST /payments/create-intent
+    Booking-->>UI: Mock payment intent
+
+    UI->>Booking: POST /payments/webhook
+    Booking->>PG: Confirm booking + update seat + insert outbox
+    PG-->>Booking: Transaction committed
+    Booking-->>UI: CONFIRMED
+
+    Outbox->>PG: SKIP LOCKED outbox batch
+    Outbox->>Kafka: Publish booking.confirmed
+    Kafka->>Worker: Deliver event
+    Worker->>PG: Insert processed event / skip duplicate
+    Worker->>Worker: Generate ticket and notification
 ```
 
-## Run tests
+## Features
 
-```bash
-# unit tests
-$ npm run test
+### Authentication
 
-# e2e tests
-$ npm run test:e2e
+- `POST /auth/register`
+- `POST /auth/login`
+- `GET /auth/me`
+- JWT bearer authentication
+- Protected seat locks and booking history
 
-# test coverage
-$ npm run test:cov
+### Browsing
+
+- `GET /events`
+- `GET /events/:id/seats`
+- `GET /seats/event/:eventId`
+- Natural seat order: `A1` through `A10`, followed by `B1` through `B10`
+
+### Booking and payment
+
+- `POST /bookings/lock`
+- `POST /payments/create-intent`
+- `POST /payments/webhook`
+- `GET /bookings/my`
+- `GET /notifications/my`
+
+The UI includes a live seat grid, green available seats, yellow locked seats, dark booked seats, countdown timers, mock payment success/failure, and an in-app notification inbox.
+
+---
+
+## Tech Stack
+
+- **Backend:** Node.js, TypeScript, NestJS (monorepo: `booking-service`, `inventory-service`, `payment-worker`), TypeORM
+- **Database & Cache:** PostgreSQL 16, Redis 7 (`ioredis`)
+- **Messaging:** Apache Kafka 3.8 (`kafkajs`), Kafka UI
+- **Frontend:** React, TypeScript, Vite
+- **DevOps & Testing:** Docker, Docker Compose, k6 Load Testing
+
+---
+
+## Key Distributed Systems Patterns
+
+### 1. Multi-Layer Concurrency Control
+
+**Goal: Zero double-bookings**
+
+The system combines fast Redis lock checks with PostgreSQL pessimistic row locking (`SELECT ... FOR UPDATE`) inside ACID transactions. Only one user can claim a seat under a race condition.
+
+### 2. Non-Blocking TTL Lock Reclamation
+
+**Goal: Safe recovery of abandoned unpaid inventory**
+
+A background `@Cron` worker scans expired `LOCKED` seats every 10 seconds using `FOR UPDATE SKIP LOCKED`. It safely releases expired locks without blocking active payment confirmations.
+
+The `SKIP LOCKED` strategy is implemented; if a partial PostgreSQL index is added later, it can improve expired-seat scan performance.
+
+### 3. Transactional Outbox Pattern
+
+**Goal: Prevent PostgreSQL-to-Kafka dual-write loss**
+
+The booking confirmation, seat state update, and `booking.confirmed` outbox event are persisted inside the same PostgreSQL transaction. An asynchronous relay publishes the event to Kafka and marks it processed only after successful delivery.
+
+### 4. End-to-End Idempotency
+
+- **Producer/Webhook Side:** The unique `idempotencyKey` on bookings makes duplicate payment callbacks return an already-confirmed result without repeating mutations.
+- **Consumer Side:** Kafka event IDs are tracked in `processed_events`, using `ON CONFLICT DO NOTHING` or an equivalent insert guard to prevent duplicate ticket fulfillment during retries.
+
+---
+
+## Repository Layout
+
+```text
+apps/
+  booking-service/       JWT auth, locks, payment, outbox relay
+  inventory-service/     events, seat inventory, cleanup cron
+  payment-worker/        Kafka consumer, ticket and notification processing
+libs/
+  common/                Shared entities and exports
+flash-ticket-ui/         React seat-map demo
+docker-compose.yml       PostgreSQL, Redis, Kafka infrastructure
 ```
 
-## Deployment
+---
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+## Prerequisites
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+- Node.js 24 or newer
+- Docker Desktop
+- npm
+- Optional: k6 CLI
 
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
-```
+---
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+## Local Setup
 
-## Observability
-
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
-
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-This project is already instrumented. To connect it, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
+### 1. Start infrastructure
 
 ```bash
-$ npx @nestjs/observe link
+docker-compose up -d
 ```
 
-It writes the app key and secret into `.env` and makes every `nest start` script (`start`, `start:dev`, `start:debug`) load it. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
+Kafka UI: <http://localhost:8080>
 
-Or do it by hand: create an application and an API key at [observe.nestjs.com](https://observe.nestjs.com), and set the pair as `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment the app runs in.
+PostgreSQL:
 
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
+- Host: `localhost`
+- Port: `5435`
+- Database: `ticket_engine`
+- User: `admin`
+- Password: `secretpassword`
 
-## Resources
+Redis:
 
-Check out a few resources that may come in handy when working with NestJS:
+- Host: `localhost`
+- Port: `6379`
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+### 2. Install dependencies
 
-## Support
+```bash
+npm install
+cd flash-ticket-ui
+npm install
+cd ..
+```
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+### 3. Configure environment
 
-## Stay in touch
+Copy the example environment file:
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+```bash
+cp .env.example .env
+```
+
+For the local demo, SMTP credentials are optional. Without SMTP configuration, the worker uses Ethereal test-email previews.
+
+Optional Gmail SMTP settings:
+
+```env
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=your-email@gmail.com
+SMTP_PASS=your-gmail-app-password
+SMTP_FROM=your-email@gmail.com
+```
+
+Use a Gmail App Password. Never commit a real password or API key.
+
+### 4. Start backend services
+
+Start inventory service:
+
+```bash
+npx nest start inventory-service --watch
+```
+
+Start booking service:
+
+```bash
+npx nest start booking-service --watch
+```
+
+Start payment worker:
+
+```bash
+npx nest start payment-worker --watch
+```
+
+Service ports:
+
+| Service | URL |
+|---|---|
+| Inventory | <http://localhost:3000> |
+| Booking and payments | <http://localhost:3001> |
+| React UI | <http://localhost:5173> |
+| Kafka UI | <http://localhost:8080> |
+
+### 5. Start the React UI
+
+```bash
+cd flash-ticket-ui
+npm run dev
+```
+
+Open <http://localhost:5173>.
+
+---
+
+## Demo Walkthrough
+
+1. Register or sign in.
+2. Open the event seat map.
+3. Select an available green seat.
+4. Review the 5-minute lock countdown.
+5. Complete the mock payment.
+6. Watch the seat turn dark and the booking become confirmed.
+7. Open the notification inbox or ticket section.
+8. Open two browser tabs to compare seat contention.
+9. Abandon a reservation and verify the cleanup cron releases it after expiry.
+
+---
+
+## Build and Test
+
+```bash
+npx nest build booking-service
+npx nest build inventory-service
+npx nest build payment-worker
+```
+
+Build the UI:
+
+```bash
+cd flash-ticket-ui
+npm run build
+```
+
+Run repository tests:
+
+```bash
+npm test
+npm run test:e2e
+```
+
+---
+
+## Load Testing
+
+Create a k6 script under `load-tests/flash-sale-load-test.js` before publishing benchmark claims. A useful scenario should:
+
+- Mix authenticated and unauthenticated requests
+- Compete for the same seat pool
+- Validate HTTP success and conflict responses
+- Assert that only one booking is confirmed per seat
+- Record p50, p95, and p99 latency
+
+Example execution:
+
+```bash
+k6 run load-tests/flash-sale-load-test.js
+```
+
+Capture benchmark results here only after a real run:
+
+| Metric | Result |
+|---|---|
+| Virtual users | Not recorded yet |
+| Double bookings | Not recorded yet |
+| Unhandled 5xx errors | Not recorded yet |
+| p95 latency | Not recorded yet |
+
+---
+
+## Resume Highlights
+
+- Architected a high-concurrency seat-booking engine with Redis distributed locks and PostgreSQL pessimistic locking to prevent duplicate seat reservations.
+- Eliminated PostgreSQL-to-Kafka dual-write loss with a transactional outbox and `FOR UPDATE SKIP LOCKED` relay.
+- Built a TTL lock-cleanup worker that expires abandoned holds and pending bookings every 10 seconds.
+- Implemented payment and Kafka-consumer idempotency using unique database constraints and processed-event records.
+- Developed a React and TypeScript seat map with JWT authentication, countdown checkout, confirmations, and a notification inbox.
+
+---
+
+## Security Notes
+
+- Never commit `.env`, Gmail passwords, JWT secrets, or API keys.
+- Use a Gmail App Password rather than the account password.
+- Add real Razorpay or Stripe signature verification before production webhook deployment.
+- Replace mock payment success/failure controls with gateway-hosted checkout in production.
+- Replace development secrets and `synchronize: true` with environment configuration and migrations.
+
+---
 
 ## License
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+MIT
