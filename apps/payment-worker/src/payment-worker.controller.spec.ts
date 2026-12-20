@@ -11,7 +11,9 @@ describe('PaymentWorkerController', () => {
       providers: [PaymentWorkerService],
     }).compile();
 
-    paymentWorkerController = app.get<PaymentWorkerController>(PaymentWorkerController);
+    paymentWorkerController = app.get<PaymentWorkerController>(
+      PaymentWorkerController,
+    );
   });
 
   describe('root', () => {
@@ -23,15 +25,18 @@ describe('PaymentWorkerController', () => {
       };
 
       return expect(
-        paymentWorkerController.handleBookingConfirmed({
-          bookingId: 'booking-1',
-          eventId: 'event-1',
-          seatId: 'seat-1',
-          seatNumber: 'A1',
-          userId: 'user-1',
-          amount: '100',
-          confirmedAt: '2026-12-20T00:00:00Z',
-        }, context as never),
+        paymentWorkerController.handleBookingConfirmed(
+          {
+            bookingId: 'booking-1',
+            eventId: 'event-1',
+            seatId: 'seat-1',
+            seatNumber: 'A1',
+            userId: 'user-1',
+            amount: '100',
+            confirmedAt: '2026-12-20T00:00:00Z',
+          },
+          context as never,
+        ),
       ).resolves.toBeUndefined();
     });
   });
