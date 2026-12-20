@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import './App.css';
 
 interface Seat {
   id: string;
@@ -52,9 +54,12 @@ export default function App() {
     const saved = localStorage.getItem('authUser');
     return saved ? (JSON.parse(saved) as AuthUser) : null;
   });
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
   const [activeCheckout, setActiveCheckout] = useState<Checkout | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [logs, setLogs] = useState<string[]>([]);
@@ -73,46 +78,41 @@ export default function App() {
     localStorage.setItem('authUser', JSON.stringify(result.user));
     setAccessToken(result.accessToken);
     setAuthUser(result.user);
+    setAuthError('');
     addLog(`Signed in as ${result.user.email}`);
   };
 
-  const handleRegister = async () => {
+  const handleAuth = async (event: FormEvent) => {
+    event.preventDefault();
+    setAuthLoading(true);
+    setAuthError('');
     try {
-      const response = await fetch(`${BOOKING_API}/auth/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, password }),
-      });
+      const response = await fetch(
+        `${BOOKING_API}/auth/${authMode === 'login' ? 'login' : 'register'}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            authMode === 'login'
+              ? { email, password }
+              : { name, email, password },
+          ),
+        },
+      );
       const result = await response.json();
       if (!response.ok) {
-        addLog(`Registration failed: ${result.message}`);
+        setAuthError(
+          Array.isArray(result.message)
+            ? result.message.join(', ')
+            : result.message || 'Unable to continue.',
+        );
         return;
       }
       saveAuth(result);
-    } catch (error) {
-      addLog(
-        `Registration error: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  };
-
-  const handleLogin = async () => {
-    try {
-      const response = await fetch(`${BOOKING_API}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
-      const result = await response.json();
-      if (!response.ok) {
-        addLog(`Login failed: ${result.message}`);
-        return;
-      }
-      saveAuth(result);
-    } catch (error) {
-      addLog(
-        `Login error: ${error instanceof Error ? error.message : String(error)}`,
-      );
+    } catch {
+      setAuthError('Could not reach the booking service.');
+    } finally {
+      setAuthLoading(false);
     }
   };
 
@@ -121,6 +121,7 @@ export default function App() {
     localStorage.removeItem('authUser');
     setAccessToken('');
     setAuthUser(null);
+    setActiveCheckout(null);
   };
 
   const fetchSeats = async () => {
@@ -129,38 +130,36 @@ export default function App() {
         cache: 'no-store',
       });
       if (response.ok) {
-        setSeats((await response.json()) as Seat[]);
+        const nextSeats = (await response.json()) as Seat[];
+        setSeats(
+          [...nextSeats].sort((first, second) =>
+            first.seatNumber.localeCompare(second.seatNumber, undefined, {
+              numeric: true,
+              sensitivity: 'base',
+            }),
+          ),
+        );
       }
     } catch {
-      // Ignore transient polling errors.
+      // The live poll will retry on the next interval.
     }
   };
 
   const fetchMyBookings = async () => {
-    if (!accessToken) {
-      setMyBookings([]);
-      return;
-    }
-
+    if (!accessToken) return;
     try {
       const response = await fetch(`${BOOKING_API}/bookings/my`, {
         cache: 'no-store',
         headers: { Authorization: `Bearer ${accessToken}` },
       });
-      if (response.ok) {
-        setMyBookings((await response.json()) as MyBooking[]);
-      }
+      if (response.ok) setMyBookings((await response.json()) as MyBooking[]);
     } catch {
       // Ignore transient polling errors.
     }
   };
 
   const fetchNotifications = async () => {
-    if (!accessToken) {
-      setNotifications([]);
-      return;
-    }
-
+    if (!accessToken) return;
     try {
       const response = await fetch(`${BOOKING_API}/notifications/my`, {
         cache: 'no-store',
@@ -176,22 +175,16 @@ export default function App() {
 
   useEffect(() => {
     void fetchSeats();
-    void fetchMyBookings();
-    void fetchNotifications();
+    if (accessToken) {
+      void fetchMyBookings();
+      void fetchNotifications();
+    }
     const interval = window.setInterval(() => void fetchSeats(), 120000);
     return () => window.clearInterval(interval);
-  }, []);
-
-  useEffect(() => {
-    void fetchMyBookings();
-    void fetchNotifications();
   }, [accessToken]);
 
   useEffect(() => {
-    if (!activeCheckout) {
-      return;
-    }
-
+    if (!activeCheckout) return;
     const updateTimer = () => {
       const remaining = Math.max(
         0,
@@ -201,15 +194,14 @@ export default function App() {
       );
       setSecondsLeft(remaining);
       if (remaining === 0) {
-        addLog(`Lock expired for seat ${activeCheckout.seat.seatNumber}!`);
+        addLog(`Lock expired for seat ${activeCheckout.seat.seatNumber}.`);
         setActiveCheckout(null);
         void fetchSeats();
       }
     };
-
     updateTimer();
     const timer = window.setInterval(updateTimer, 500);
-    const mockPaymentTimer = window.setTimeout(async () => {
+    const mockPayment = window.setTimeout(async () => {
       try {
         const response = await fetch(`${BOOKING_API}/payments/webhook`, {
           method: 'POST',
@@ -222,41 +214,27 @@ export default function App() {
         });
         const result = await response.json();
         if (response.ok) {
-          addLog(
-            `Mock payment completed for Seat ${activeCheckout.seat.seatNumber}.`,
-          );
-          addLog(
-            `Ticket confirmed - email/SMS notification queued for ${authUser?.email ?? 'your account'}.`,
-          );
+          addLog(`Seat ${activeCheckout.seat.seatNumber} confirmed.`);
+          addLog('Ticket sent to your email and notification inbox.');
           setActiveCheckout(null);
           await fetchMyBookings();
           await fetchNotifications();
           await fetchSeats();
         } else {
-          addLog(`Mock webhook rejected: ${result.message}`);
+          addLog(`Payment rejected: ${result.message}`);
         }
-      } catch (error) {
-        addLog(
-          `Mock payment error: ${error instanceof Error ? error.message : String(error)}`,
-        );
+      } catch {
+        addLog('Payment service could not be reached.');
       }
     }, 3000);
-
     return () => {
       window.clearInterval(timer);
-      window.clearTimeout(mockPaymentTimer);
+      window.clearTimeout(mockPayment);
     };
   }, [activeCheckout]);
 
   const handleSelectSeat = async (seat: Seat) => {
-    if (seat.status !== 'AVAILABLE') {
-      return;
-    }
-    if (!accessToken) {
-      addLog('Sign in before locking a seat.');
-      return;
-    }
-
+    if (seat.status !== 'AVAILABLE' || !accessToken) return;
     try {
       const lockResponse = await fetch(`${BOOKING_API}/bookings/lock`, {
         method: 'POST',
@@ -267,13 +245,11 @@ export default function App() {
         body: JSON.stringify({ seatId: seat.id }),
       });
       const lock = await lockResponse.json();
-
       if (!lockResponse.ok) {
-        addLog(`Contention! Seat ${seat.seatNumber} failed: ${lock.message}`);
+        addLog(`Seat ${seat.seatNumber} is no longer available.`);
         await fetchSeats();
         return;
       }
-
       const intentResponse = await fetch(
         `${BOOKING_API}/payments/create-intent`,
         {
@@ -287,35 +263,27 @@ export default function App() {
       );
       const intent = await intentResponse.json();
       if (!intentResponse.ok) {
-        addLog(`Payment intent failed: ${intent.message}`);
+        addLog(`Could not create payment intent.`);
         await fetchSeats();
         return;
       }
-
       setActiveCheckout({
         seat,
         bookingId: lock.bookingId,
         paymentIntentId: intent.paymentIntentId,
         expiresAt: intent.expiresAt,
       });
-      addLog(
-        `Locked Seat ${seat.seatNumber} (Intent: ${intent.paymentIntentId})`,
-      );
+      addLog(`Seat ${seat.seatNumber} reserved for checkout.`);
       await fetchSeats();
-    } catch (error) {
-      addLog(
-        `Error: ${error instanceof Error ? error.message : String(error)}`,
-      );
+    } catch {
+      addLog('Could not reserve this seat.');
     }
   };
 
   const handleSimulatePayment = async (
     event: 'payment.succeeded' | 'payment.failed',
   ) => {
-    if (!activeCheckout) {
-      return;
-    }
-
+    if (!activeCheckout) return;
     const response = await fetch(`${BOOKING_API}/payments/webhook`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -326,222 +294,270 @@ export default function App() {
       }),
     });
     const result = await response.json();
-
     if (response.ok && event === 'payment.succeeded') {
-      addLog(
-        `Paid & Confirmed Seat ${activeCheckout.seat.seatNumber}! Outbox event queued.`,
-      );
+      addLog(`Seat ${activeCheckout.seat.seatNumber} confirmed.`);
       setActiveCheckout(null);
       await fetchMyBookings();
+      await fetchNotifications();
     } else if (response.ok) {
-      addLog(
-        `Payment failed for Seat ${activeCheckout.seat.seatNumber} - lock remains held.`,
-      );
+      addLog(`Payment failed. Your seat is still held.`);
     } else {
-      addLog(`Webhook rejected: ${result.message}`);
+      addLog(`Payment rejected: ${result.message}`);
     }
     await fetchSeats();
   };
 
-  return (
-    <div
-      style={{
-        fontFamily: 'sans-serif',
-        maxWidth: 820,
-        margin: '2rem auto',
-        padding: '0 1rem',
-      }}
-    >
-      <h2>Flash Ticket Engine - Live Seat Map</h2>
-      {authUser ? (
-        <div
-          style={{
-            color: '#555',
-            fontSize: 14,
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          }}
-        >
-          <span>
-            Signed in as <strong>{authUser.email}</strong>
-          </span>
-          <span>
-            Inbox <strong>{notifications.length}</strong>{' '}
-            <button onClick={handleLogout}>Logout</button>
-          </span>
-        </div>
-      ) : (
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 8,
-            marginTop: 12,
-          }}
-        >
-          <input
-            placeholder="Name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <input
-            placeholder="Email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-          />
-          <input
-            placeholder="Password"
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-          <button onClick={() => void handleRegister()}>Register</button>
-          <button onClick={() => void handleLogin()}>Login</button>
-        </div>
-      )}
-
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(5, 1fr)',
-          gap: 12,
-          marginTop: 20,
-        }}
-      >
-        {seats.map((seat) => {
-          const available = seat.status === 'AVAILABLE';
-          const locked = seat.status === 'LOCKED';
-          const background = available
-            ? '#dcfce7'
-            : locked
-              ? '#fef3c7'
-              : '#fee2e2';
-          const border = available ? '#16a34a' : locked ? '#d97706' : '#dc2626';
-
-          return (
-            <button
-              key={seat.id}
-              disabled={!available}
-              onClick={() => void handleSelectSeat(seat)}
-              style={{
-                padding: '16px 8px',
-                borderRadius: 8,
-                border: `2px solid ${border}`,
-                backgroundColor: background,
-                cursor: available ? 'pointer' : 'not-allowed',
-                fontWeight: 600,
-              }}
-            >
-              <div>Seat {seat.seatNumber}</div>
-              <div style={{ fontSize: 12, marginTop: 4 }}>{seat.status}</div>
-            </button>
-          );
-        })}
-      </div>
-
-      {activeCheckout && (
-        <div
-          style={{
-            marginTop: 24,
-            padding: 16,
-            border: '2px solid #2563eb',
-            borderRadius: 8,
-            background: '#eff6ff',
-          }}
-        >
-          <h3>Checkout: Seat {activeCheckout.seat.seatNumber}</h3>
-          <p>
-            Time remaining: <strong>{secondsLeft}s</strong> | Intent:{' '}
-            <code>{activeCheckout.paymentIntentId}</code>
-          </p>
-          <div style={{ display: 'flex', gap: 12 }}>
-            <button
-              onClick={() => void handleSimulatePayment('payment.succeeded')}
-            >
-              Pay Now
-            </button>
-            <button
-              onClick={() => void handleSimulatePayment('payment.failed')}
-            >
-              Fail Payment
-            </button>
-            <button onClick={() => setActiveCheckout(null)}>Abandon Tab</button>
+  if (!authUser) {
+    return (
+      <main className="auth-shell">
+        <section className="auth-showcase">
+          <div className="brand">
+            <span className="brand-mark">FT</span>
+            <span>Flash Tickets</span>
           </div>
-        </div>
-      )}
+          <div className="showcase-copy">
+            <span className="eyebrow">LIVE EVENT DEMO</span>
+            <h1>Get closer to the moments that matter.</h1>
+            <p>
+              Reserve seats, complete a simulated checkout, and receive a
+              digital ticket in seconds.
+            </p>
+          </div>
+          <div className="showcase-event">
+            <div className="event-glow" />
+            <span>COLDPLAY · LIVE</span>
+            <strong>Delhi 2026</strong>
+          </div>
+        </section>
 
-      {authUser && notifications.length > 0 && (
-        <div style={{ marginTop: 24 }}>
-          <h3>Notification Inbox</h3>
-          {notifications.map((notification) => (
-            <div
-              key={notification.id}
-              style={{
-                border: '1px solid #6b7280',
-                borderRadius: 8,
-                padding: 12,
-                marginBottom: 8,
-                background: '#f9fafb',
-              }}
-            >
-              <strong>
-                {notification.channel}: {notification.title}
-              </strong>
-              <div>{notification.message}</div>
-              {notification.previewUrl && (
-                <a
-                  href={notification.previewUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Preview test email
-                </a>
+        <section className="auth-panel">
+          <div className="auth-card">
+            <span className="demo-badge">Demo account</span>
+            <h2>{authMode === 'login' ? 'Welcome back' : 'Create account'}</h2>
+            <p className="auth-subtitle">
+              {authMode === 'login'
+                ? 'Sign in to browse and reserve seats.'
+                : 'Create a demo account to start booking.'}
+            </p>
+            <form onSubmit={handleAuth}>
+              {authMode === 'register' && (
+                <label>
+                  Full name
+                  <input
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    placeholder="Satyam Kumar"
+                    required
+                  />
+                </label>
               )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {authUser && myBookings.length > 0 && (
-        <div style={{ marginTop: 24 }}>
-          <h3>My Confirmed Tickets</h3>
-          {myBookings.map((booking) => (
-            <div
-              key={booking.id}
-              style={{
-                border: '1px solid #16a34a',
-                borderRadius: 8,
-                padding: 12,
-                marginBottom: 8,
-                background: '#f0fdf4',
-              }}
+              <label>
+                Email address
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="you@example.com"
+                  required
+                />
+              </label>
+              <label>
+                Password
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="At least 8 characters"
+                  required
+                  minLength={8}
+                />
+              </label>
+              {authError && <div className="auth-error">{authError}</div>}
+              <button className="primary-button" disabled={authLoading}>
+                {authLoading
+                  ? 'Please wait…'
+                  : authMode === 'login'
+                    ? 'Sign in'
+                    : 'Create account'}
+              </button>
+            </form>
+            <button
+              className="text-button"
+              onClick={() =>
+                setAuthMode(authMode === 'login' ? 'register' : 'login')
+              }
             >
-              Booking <code>{booking.id}</code> | Seat{' '}
-              <strong>{booking.seat?.seatNumber ?? '-'}</strong> |{' '}
-              {booking.event?.name ?? 'Event'} | ₹{booking.amount}
+              {authMode === 'login'
+                ? 'New here? Create an account'
+                : 'Already have an account? Sign in'}
+            </button>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  const availableCount = seats.filter(
+    (seat) => seat.status === 'AVAILABLE',
+  ).length;
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <div className="brand brand-dark">
+          <span className="brand-mark">FT</span>
+          <span>Flash Tickets</span>
+        </div>
+        <div className="account-menu">
+          <div className="inbox-chip">Inbox {notifications.length}</div>
+          <div className="avatar">{authUser.name.charAt(0).toUpperCase()}</div>
+          <div className="account-copy">
+            <strong>{authUser.name}</strong>
+            <span>{authUser.email}</span>
+          </div>
+          <button className="logout-button" onClick={handleLogout}>
+            Logout
+          </button>
+        </div>
+      </header>
+
+      <div className="dashboard">
+        <aside className="event-sidebar">
+          <span className="eyebrow">UPCOMING EVENT</span>
+          <h1>Coldplay Live</h1>
+          <p>JLN Stadium · New Delhi</p>
+          <div className="event-date">
+            <strong>31</strong>
+            <span>
+              DEC
+              <br />
+              2026
+            </span>
+          </div>
+          <div className="seat-summary">
+            <span>Available now</span>
+            <strong>{availableCount}</strong>
+          </div>
+        </aside>
+
+        <section className="seat-area">
+          <div className="seat-toolbar">
+            <div>
+              <span className="eyebrow">SELECT YOUR EXPERIENCE</span>
+              <h2>Choose a seat</h2>
             </div>
-          ))}
+            <div className="legend">
+              <span>
+                <i className="available" /> Available
+              </span>
+              <span>
+                <i className="locked" /> Locked
+              </span>
+              <span>
+                <i className="booked" /> Booked
+              </span>
+            </div>
+          </div>
+
+          <div className="stage">STAGE</div>
+          <div className="seat-grid">
+            {seats.map((seat) => (
+              <button
+                key={seat.id}
+                className={`seat ${seat.status.toLowerCase()}`}
+                disabled={seat.status !== 'AVAILABLE'}
+                onClick={() => void handleSelectSeat(seat)}
+                title={`${seat.seatNumber} · ₹${seat.price}`}
+              >
+                {seat.seatNumber}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <aside className="details-panel">
+          {activeCheckout ? (
+            <div className="checkout-card">
+              <span className="eyebrow">CHECKOUT</span>
+              <h3>Seat {activeCheckout.seat.seatNumber}</h3>
+              <div className="countdown">
+                <span>Time left</span>
+                <strong>
+                  {Math.floor(secondsLeft / 60)}:
+                  {String(secondsLeft % 60).padStart(2, '0')}
+                </strong>
+              </div>
+              <div className="payment-summary">
+                <span>Ticket</span>
+                <strong>₹{activeCheckout.seat.price}</strong>
+              </div>
+              <button
+                className="primary-button"
+                onClick={() => void handleSimulatePayment('payment.succeeded')}
+              >
+                Complete demo payment
+              </button>
+              <button
+                className="secondary-button"
+                onClick={() => void handleSimulatePayment('payment.failed')}
+              >
+                Simulate failure
+              </button>
+            </div>
+          ) : (
+            <div className="empty-checkout">
+              <span className="empty-icon">✦</span>
+              <h3>Your checkout</h3>
+              <p>Select an available seat to begin.</p>
+            </div>
+          )}
+
+          {myBookings.length > 0 && (
+            <div className="side-section">
+              <h3>My tickets</h3>
+              {myBookings.slice(0, 3).map((booking) => (
+                <div className="ticket-row" key={booking.id}>
+                  <span>{booking.seat?.seatNumber ?? 'Seat'}</span>
+                  <div>
+                    <strong>{booking.event?.name ?? 'Confirmed ticket'}</strong>
+                    <small>₹{booking.amount}</small>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {notifications.length > 0 && (
+            <div className="side-section">
+              <h3>Notifications</h3>
+              {notifications.slice(0, 3).map((notification) => (
+                <div className="notification-row" key={notification.id}>
+                  <span>{notification.channel === 'EMAIL' ? '✉' : 'SMS'}</span>
+                  <div>
+                    <strong>{notification.title}</strong>
+                    {notification.previewUrl && (
+                      <a
+                        href={notification.previewUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Preview email
+                      </a>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </aside>
+      </div>
+
+      {logs.length > 0 && (
+        <div className="activity-strip">
+          <span>ACTIVITY</span>
+          <strong>{logs[0].replace(/^\[[^\]]+\]\s*/, '')}</strong>
         </div>
       )}
-
-      <div
-        style={{
-          marginTop: 24,
-          background: '#111827',
-          color: '#10b981',
-          padding: 14,
-          borderRadius: 8,
-          fontSize: 13,
-        }}
-      >
-        <strong>Live System Activity Log</strong>
-        {logs.map((log, index) => (
-          <div key={`${log}-${index}`} style={{ marginTop: 4 }}>
-            {log}
-          </div>
-        ))}
-      </div>
-    </div>
+    </main>
   );
 }
