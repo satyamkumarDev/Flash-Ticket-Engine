@@ -42,8 +42,8 @@ export class Booking {
   @JoinColumn({ name: 'seatId' })
   seat: Relation<Seat>;
 
-  @Column({ unique: true })
-  idempotencyKey: string;
+  @Column({ type: 'varchar', unique: true, nullable: true })
+  idempotencyKey: string | null;
 
   @Column({ type: 'decimal', precision: 10, scale: 2 })
   amount: number;
