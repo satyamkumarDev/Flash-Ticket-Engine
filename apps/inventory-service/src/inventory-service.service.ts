@@ -2,12 +2,10 @@ import {
   ConflictException,
   Inject,
   Injectable,
-  Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, LessThan, Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { Redis } from 'ioredis';
 import { Event, Seat, SeatStatus } from '@app/common';
 import { CreateEventDto } from './dto/create-event.dto.js';
@@ -15,8 +13,6 @@ import { REDIS_CLIENT } from './redis.provider.js';
 
 @Injectable()
 export class InventoryServiceService {
-  private readonly logger = new Logger(InventoryServiceService.name);
-
   constructor(
     @InjectRepository(Event)
     private readonly eventRepo: Repository<Event>,
@@ -40,7 +36,11 @@ export class InventoryServiceService {
       const seats: Seat[] = [];
       for (let row = 0; row < dto.rows; row += 1) {
         const rowLabel = String.fromCharCode(65 + row);
-        for (let seatNumber = 1; seatNumber <= dto.seatsPerRow; seatNumber += 1) {
+        for (
+          let seatNumber = 1;
+          seatNumber <= dto.seatsPerRow;
+          seatNumber += 1
+        ) {
           seats.push(
             manager.create(Seat, {
               eventId: savedEvent.id,
@@ -69,44 +69,17 @@ export class InventoryServiceService {
     });
   }
 
-  @Cron(CronExpression.EVERY_30_SECONDS)
-  async releaseExpiredLocks() {
-    const expiredSeats = await this.seatRepo.find({
-      select: { id: true },
-      where: {
-        status: SeatStatus.LOCKED,
-        lockExpiresAt: LessThan(new Date()),
-      },
+  getEvents(): Promise<Event[]> {
+    return this.eventRepo.find({
+      order: { eventDate: 'ASC' },
     });
+  }
 
-    if (expiredSeats.length === 0) {
-      return;
-    }
-
-    const result = await this.seatRepo
-      .createQueryBuilder()
-      .update(Seat)
-      .set({
-        status: SeatStatus.AVAILABLE,
-        lockedByUserId: null,
-        lockExpiresAt: null,
-        version: () => 'version + 1',
-      })
-      .where('status = :status', { status: SeatStatus.LOCKED })
-      .andWhere('lockExpiresAt < NOW()')
-      .andWhere('id IN (:...expiredSeatIds)', {
-        expiredSeatIds: expiredSeats.map((seat) => seat.id),
-      })
-      .execute();
-
-    if (result.affected && result.affected > 0) {
-      await this.redis.del(
-        ...expiredSeats.map((seat) => `lock:seat:${seat.id}`),
-      );
-      this.logger.log(
-        `Released ${result.affected} expired seat lock(s) back to AVAILABLE.`,
-      );
-    }
+  getSeatsByEvent(eventId: string): Promise<Seat[]> {
+    return this.seatRepo.find({
+      where: { eventId },
+      order: { seatNumber: 'ASC' },
+    });
   }
 
   async lockSeat(seatId: string, userId: string) {
@@ -114,7 +87,13 @@ export class InventoryServiceService {
     const ttlSeconds = 300; // 5 minutes
 
     // 1. Layer 1: Atomic Redis Gatekeeper (SET NX EX)
-    const acquired = await this.redis.set(lockKey, userId, 'EX', ttlSeconds, 'NX');
+    const acquired = await this.redis.set(
+      lockKey,
+      userId,
+      'EX',
+      ttlSeconds,
+      'NX',
+    );
     if (!acquired) {
       throw new ConflictException('Seat is currently locked by another user.');
     }
