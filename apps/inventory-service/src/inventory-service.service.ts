@@ -75,11 +75,16 @@ export class InventoryServiceService {
     });
   }
 
-  getSeatsByEvent(eventId: string): Promise<Seat[]> {
-    return this.seatRepo.find({
+  async getSeatsByEvent(eventId: string): Promise<Seat[]> {
+    const seats = await this.seatRepo.find({
       where: { eventId },
-      order: { seatNumber: 'ASC' },
     });
+    return seats.sort((first, second) =>
+      first.seatNumber.localeCompare(second.seatNumber, undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      }),
+    );
   }
 
   async lockSeat(seatId: string, userId: string) {
