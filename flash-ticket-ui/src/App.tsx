@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import './App.css';
 
@@ -46,9 +46,13 @@ const BOOKING_API = 'http://localhost:3001';
 const EVENT_ID = '2558b2cd-6881-4f29-8105-eff663dc76fc';
 
 export default function App() {
+  const refreshPromiseRef = useRef<Promise<string | null> | null>(null);
   const [seats, setSeats] = useState<Seat[]>([]);
   const [accessToken, setAccessToken] = useState(
     () => localStorage.getItem('accessToken') ?? '',
+  );
+  const [refreshToken, setRefreshToken] = useState(
+    () => localStorage.getItem('refreshToken') ?? '',
   );
   const [authUser, setAuthUser] = useState<AuthUser | null>(() => {
     const saved = localStorage.getItem('authUser');
@@ -73,13 +77,75 @@ export default function App() {
     ]);
   };
 
-  const saveAuth = (result: { accessToken: string; user: AuthUser }) => {
+  const saveAuth = (result: {
+    accessToken: string;
+    refreshToken: string;
+    user: AuthUser;
+  }, logMessage = true) => {
     localStorage.setItem('accessToken', result.accessToken);
+    localStorage.setItem('refreshToken', result.refreshToken);
     localStorage.setItem('authUser', JSON.stringify(result.user));
     setAccessToken(result.accessToken);
+    setRefreshToken(result.refreshToken);
     setAuthUser(result.user);
     setAuthError('');
-    addLog(`Signed in as ${result.user.email}`);
+    if (logMessage) addLog(`Signed in as ${result.user.email}`);
+  };
+
+  const refreshAccessToken = async (): Promise<string | null> => {
+    if (!refreshToken) return null;
+    if (refreshPromiseRef.current) {
+      return refreshPromiseRef.current;
+    }
+
+    const refreshPromise = (async () => {
+      try {
+        const response = await fetch(`${BOOKING_API}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken }),
+        });
+        if (!response.ok) {
+          handleLogout();
+          return null;
+        }
+
+        const result = await response.json();
+        saveAuth(result, false);
+        addLog('Session renewed automatically.');
+        return result.accessToken as string;
+      } catch {
+        return null;
+      }
+    })();
+
+    refreshPromiseRef.current = refreshPromise;
+    try {
+      return await refreshPromise;
+    } finally {
+      if (refreshPromiseRef.current === refreshPromise) {
+        refreshPromiseRef.current = null;
+      }
+    }
+  };
+
+  const authenticatedFetch = async (
+    url: string,
+    init: RequestInit = {},
+  ): Promise<Response> => {
+    const headers = new Headers(init.headers);
+    headers.set('Authorization', `Bearer ${accessToken}`);
+    let response = await fetch(url, { ...init, headers });
+
+    if (response.status === 401 && refreshToken) {
+      const renewedAccessToken = await refreshAccessToken();
+      if (renewedAccessToken) {
+        headers.set('Authorization', `Bearer ${renewedAccessToken}`);
+        response = await fetch(url, { ...init, headers });
+      }
+    }
+
+    return response;
   };
 
   const handleAuth = async (event: FormEvent) => {
@@ -117,9 +183,21 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    if (accessToken) {
+      void fetch(`${BOOKING_API}/auth/logout`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ refreshToken }),
+      }).catch(() => undefined);
+    }
     localStorage.removeItem('accessToken');
+    localStorage.removeItem('refreshToken');
     localStorage.removeItem('authUser');
     setAccessToken('');
+    setRefreshToken('');
     setAuthUser(null);
     setActiveCheckout(null);
   };
@@ -148,9 +226,8 @@ export default function App() {
   const fetchMyBookings = async () => {
     if (!accessToken) return;
     try {
-      const response = await fetch(`${BOOKING_API}/bookings/my`, {
+      const response = await authenticatedFetch(`${BOOKING_API}/bookings/my`, {
         cache: 'no-store',
-        headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (response.ok) setMyBookings((await response.json()) as MyBooking[]);
     } catch {
@@ -161,9 +238,8 @@ export default function App() {
   const fetchNotifications = async () => {
     if (!accessToken) return;
     try {
-      const response = await fetch(`${BOOKING_API}/notifications/my`, {
+      const response = await authenticatedFetch(`${BOOKING_API}/notifications/my`, {
         cache: 'no-store',
-        headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (response.ok) {
         setNotifications((await response.json()) as NotificationItem[]);
@@ -236,11 +312,10 @@ export default function App() {
   const handleSelectSeat = async (seat: Seat) => {
     if (seat.status !== 'AVAILABLE' || !accessToken) return;
     try {
-      const lockResponse = await fetch(`${BOOKING_API}/bookings/lock`, {
+      const lockResponse = await authenticatedFetch(`${BOOKING_API}/bookings/lock`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify({ seatId: seat.id }),
       });

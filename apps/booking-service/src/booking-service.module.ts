@@ -8,6 +8,7 @@ import {
   Booking,
   OutboxEvent,
   User,
+  RefreshToken,
   Notification,
 } from '@app/common';
 import { JwtModule } from '@nestjs/jwt';
@@ -38,7 +39,15 @@ import { NotificationsService } from './notifications/notifications.service.js';
       username: 'admin',
       password: 'secretpassword',
       database: 'ticket_engine',
-      entities: [Event, Seat, Booking, OutboxEvent, User, Notification],
+      entities: [
+        Event,
+        Seat,
+        Booking,
+        OutboxEvent,
+        User,
+        RefreshToken,
+        Notification,
+      ],
       synchronize: true,
       autoLoadEntities: true,
     }),
@@ -48,6 +57,7 @@ import { NotificationsService } from './notifications/notifications.service.js';
       Booking,
       OutboxEvent,
       User,
+      RefreshToken,
       Notification,
     ]),
   ],
