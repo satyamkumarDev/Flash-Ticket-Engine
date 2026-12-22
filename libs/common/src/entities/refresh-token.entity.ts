@@ -19,7 +19,7 @@ export class RefreshToken {
   @Column({ type: 'uuid' })
   familyId: string;
 
-  @Column({ nullable: true, length: 64 })
+  @Column({ type: 'varchar', nullable: true, length: 64 })
   replacedByTokenHash: string | null;
 
   @Column({ type: 'timestamptz' })
