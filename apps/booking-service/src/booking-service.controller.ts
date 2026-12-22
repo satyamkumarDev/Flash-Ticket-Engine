@@ -10,8 +10,15 @@ export class BookingServiceController {
   constructor(private readonly bookingService: BookingServiceService) {}
 
   @Post('confirm')
-  confirmBooking(@Body() dto: ConfirmBookingDto) {
-    return this.bookingService.confirmBooking(dto);
+  @UseGuards(JwtAuthGuard)
+  confirmBooking(
+    @Req() request: Request & { user: { userId: string } },
+    @Body() dto: ConfirmBookingDto,
+  ) {
+    return this.bookingService.confirmBooking({
+      ...dto,
+      userId: request.user.userId,
+    });
   }
 
   @Post('lock')

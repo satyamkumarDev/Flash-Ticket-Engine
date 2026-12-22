@@ -1,6 +1,16 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import type { Request } from 'express';
 import { InventoryServiceService } from './inventory-service.service.js';
 import { CreateEventDto } from './dto/create-event.dto.js';
+import { JwtAuthGuard } from './auth/jwt-auth.guard.js';
 
 @Controller()
 export class InventoryServiceController {
@@ -12,6 +22,7 @@ export class InventoryServiceController {
   }
 
   @Post('events')
+  @UseGuards(JwtAuthGuard)
   createEvent(@Body() dto: CreateEventDto) {
     return this.inventoryService.createEventWithSeats(dto);
   }
@@ -27,7 +38,11 @@ export class InventoryServiceController {
   }
 
   @Post('seats/:seatId/lock')
-  lockSeat(@Param('seatId') seatId: string, @Body('userId') userId: string) {
-    return this.inventoryService.lockSeat(seatId, userId);
+  @UseGuards(JwtAuthGuard)
+  lockSeat(
+    @Req() request: Request & { user: { userId: string } },
+    @Param('seatId') seatId: string,
+  ) {
+    return this.inventoryService.lockSeat(seatId, request.user.userId);
   }
 }

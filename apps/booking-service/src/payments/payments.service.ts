@@ -25,13 +25,18 @@ export class PaymentsService {
 
   constructor(private readonly dataSource: DataSource) {}
 
-  async createPaymentIntent(dto: CreatePaymentIntentDto) {
+  async createPaymentIntent(dto: CreatePaymentIntentDto, userId: string) {
     const booking = await this.dataSource
       .getRepository(Booking)
       .findOne({ where: { id: dto.bookingId } });
 
     if (!booking) {
       throw new NotFoundException(`Booking ${dto.bookingId} not found`);
+    }
+    if (booking.userId !== userId) {
+      throw new BadRequestException(
+        'Payment intent can only be created for the authenticated user',
+      );
     }
     if (booking.status !== BookingStatus.PENDING) {
       throw new BadRequestException(

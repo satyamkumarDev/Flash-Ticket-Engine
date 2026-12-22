@@ -325,7 +325,7 @@ export default function App() {
         await fetchSeats();
         return;
       }
-      const intentResponse = await fetch(
+      const intentResponse = await authenticatedFetch(
         `${BOOKING_API}/payments/create-intent`,
         {
           method: 'POST',
